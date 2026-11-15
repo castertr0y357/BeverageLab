@@ -3,6 +3,7 @@
 import json
 import logging
 from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
 from django.contrib.auth.decorators import user_passes_test
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
@@ -168,15 +169,20 @@ def edit_ingredient(request: HttpRequest, uuid: str) -> HttpResponse:
     except ValueError as e:
         logger.warning(f"IngredientRegistry - Warning - Non-numeric stats provided for ingredient {uuid}: {e}")
         
+    redirect_url = reverse('ingredient_list')
+    query_string = request.META.get('QUERY_STRING', '')
+    if query_string:
+        redirect_url = f"{redirect_url}?{query_string}"
+
     try:
         ingredient.save()
         logger.info(f"IngredientRegistry - Info - Successfully updated ingredient: {ingredient.name} ({ingredient.brand})")
     except IntegrityError:
         logger.warning(f"IngredientRegistry - Warning - Registry Conflict: Name '{ingredient.name}' with brand '{ingredient.brand}' already assigned.")
         messages.error(request, f"Registry Conflict: The name '{ingredient.name}' with brand '{ingredient.brand}' is already assigned to another reagent.")
-        return redirect('ingredient_list')
+        return redirect(redirect_url)
         
-    return redirect('ingredient_list')
+    return redirect(redirect_url)
 
 
 @user_passes_test(lambda u: u.is_staff)

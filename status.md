@@ -1,6 +1,14 @@
 # Project Status - BeverageLab
 
 ## 📋 Todo List
+- [x] Preserve Active Filters & Scroll Position When Saving Ingredient Edits:
+  - **Frontend (`ingredient_list.js`)**:
+    - Appended `window.location.search` to `#editIngredientForm` action so active URL filter query parameters are preserved on POST.
+    - Saved `window.scrollY` to `sessionStorage` (`ingredient_list_scroll_y`) upon form submission and restored it on `DOMContentLoaded`.
+  - **Backend (`views/ingredients.py`)**:
+    - Updated `edit_ingredient` to preserve `request.META.get('QUERY_STRING')` when redirecting back to `ingredient_list` (including on `IntegrityError`).
+  - **Verification**:
+    - Verified all 158 automated tests pass and rebuilt/restarted containers.
 - [x] Implemented Targeted Quick Drink Cache Invalidation on Ingredient Category & Inventory Changes:
   - **Signal & Service (`signals.py`, `quick_cache_service.py`)**:
     - Added `pre_save` (`capture_ingredient_previous_state`) and `post_save` (`invalidate_quick_cache_on_ingredient_save`) receivers on `Ingredient`.

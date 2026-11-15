@@ -46,6 +46,21 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
+        const savedScrollY = sessionStorage.getItem('ingredient_list_scroll_y');
+        if (savedScrollY !== null) {
+            sessionStorage.removeItem('ingredient_list_scroll_y');
+            const y = parseInt(savedScrollY, 10);
+            if (!isNaN(y)) {
+                window.scrollTo(0, y);
+            }
+        }
+
+        const editIngredientForm = document.getElementById('editIngredientForm');
+        if (editIngredientForm) {
+            editIngredientForm.addEventListener('submit', function () {
+                sessionStorage.setItem('ingredient_list_scroll_y', String(window.scrollY));
+            });
+        }
         const addStateSelect = document.getElementById('addPhysicalState');
         if (addStateSelect) {
             addStateSelect.addEventListener('change', () => toggleCoffeeFields('add'));
@@ -59,7 +74,7 @@
         document.querySelectorAll('.btn-edit-material').forEach(btn => {
             btn.addEventListener('click', function () {
                 const d = this.dataset;
-                document.getElementById('editIngredientForm').action = `/ingredients/${d.id}/edit/`;
+                document.getElementById('editIngredientForm').action = `/ingredients/${d.id}/edit/${window.location.search}`;
                 document.getElementById('editName').value = d.name;
                 document.getElementById('editBrand').value = d.brand || '';
                 document.getElementById('editPhysicalState').value = d.physicalState || 'SYRUP';
