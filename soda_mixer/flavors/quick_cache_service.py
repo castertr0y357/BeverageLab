@@ -32,6 +32,125 @@ HOLIDAY_BUCKET_TARGETS: Dict[str, Dict[int, int]] = {
 }
 
 
+def get_category_lead_candidates(
+    drink_type: str,
+    category: str,
+    pool: List[Ingredient],
+) -> List[Ingredient]:
+    """Return in-stock flavor ingredients in `pool` belonging to `category` (excluding coffee structural bases)."""
+    dt = normalize_drink_type(drink_type)
+    cat_lower = (category or '').strip().lower()
+    if not cat_lower or cat_lower.startswith('holiday:'):
+        return []
+    candidates = []
+    for ing in pool:
+        if not ing.category or ing.category.strip().lower() != cat_lower:
+            continue
+        if dt == 'COFFEE' and is_coffee_structural_ingredient(ing, ing.name):
+            continue
+        candidates.append(ing)
+    return candidates
+
+
+def get_category_bucket_targets(
+    drink_type: str,
+    category: str,
+    mode: str,
+    in_stock_all: List[Ingredient],
+) -> Dict[int, int]:
+    """Return complexity bucket targets for a standard category, scaling up if the category has many flavors."""
+    dt = normalize_drink_type(drink_type)
+    base_map = dict(BUCKET_TARGETS.get(dt, BUCKET_TARGETS['SODA']))
+    base_total = sum(base_map.values())
+
+    pool = (
+        [ing for ing in in_stock_all if dt in (ing.compatible_systems or '').upper()]
+        if mode.lower() == 'standard'
+        else in_stock_all
+    )
+    cat_candidates = get_category_lead_candidates(dt, category, pool)
+    target_total = max(base_total, len(cat_candidates) * 3)
+    if target_total <= base_total:
+        return base_map
+
+    scaled: Dict[int, int] = {}
+    keys = sorted(base_map.keys())
+    allocated = 0
+    for k in keys[:-1]:
+        share = max(1, round((base_map[k] / base_total) * target_total))
+        scaled[k] = share
+        allocated += share
+    scaled[keys[-1]] = max(1, target_total - allocated)
+    return scaled
+
+
+def pick_least_used_lead(
+    candidates: List[Ingredient],
+    existing_signatures: Set[str],
+    attempt_counts: Dict[str, int],
+) -> Optional[str]:
+    """Pick the flavor in `candidates` with the fewest existing primary-lead signatures (and fewest bucket attempts)."""
+    if not candidates:
+        return None
+    lead_usage: Dict[str, int] = {}
+    for sig in existing_signatures:
+        lead_part = sig.split('::', 1)[0].strip().lower()
+        if lead_part:
+            lead_usage[lead_part] = lead_usage.get(lead_part, 0) + 1
+
+    shuffled = list(candidates)
+    random.shuffle(shuffled)
+    best = min(
+        shuffled,
+        key=lambda ing: (
+            attempt_counts.get(ing.name.strip().lower(), 0),
+            lead_usage.get(ing.name.strip().lower(), 0),
+        ),
+    )
+    return best.name
+
+
+def scope_excluded_signatures(
+    existing_signatures: Set[str],
+    target_lead: Optional[str],
+    cat_candidates: List[Ingredient],
+    limit: int = 30,
+) -> List[str]:
+    """Select up to `limit` relevant existing signatures for the current lead/category instead of an arbitrary global slice."""
+    if not existing_signatures:
+        return []
+    prioritized: List[str] = []
+    seen: Set[str] = set()
+
+    if target_lead:
+        lead_lower = target_lead.strip().lower()
+        for sig in sorted(existing_signatures):
+            if sig.startswith(f"{lead_lower}::") or f"::{lead_lower}" in sig or f"|{lead_lower}" in sig:
+                prioritized.append(sig)
+                seen.add(sig)
+                if len(prioritized) >= limit:
+                    return prioritized
+
+    cat_names = {ing.name.strip().lower() for ing in cat_candidates if ing.name}
+    if cat_names:
+        for sig in sorted(existing_signatures):
+            if sig in seen:
+                continue
+            lead_part = sig.split('::', 1)[0].strip().lower()
+            if lead_part in cat_names:
+                prioritized.append(sig)
+                seen.add(sig)
+                if len(prioritized) >= limit:
+                    return prioritized
+
+    for sig in sorted(existing_signatures):
+        if sig not in seen:
+            prioritized.append(sig)
+            if len(prioritized) >= limit:
+                break
+    return prioritized
+
+
 def get_holiday_bucket_targets(drink_type: str, target_pool_size: int = 15) -> Dict[int, int]:
     """Return complexity bucket targets for a holiday theme totaling `target_pool_size` (default 15)."""
     dt = normalize_drink_type(drink_type)
@@ -547,15 +666,15 @@ def replenish_quick_drink_cache(
                             effective_cap = min(cap, max_per_bucket) if max_per_bucket else cap
                             work_buckets.append((dt, mode, f"holiday:{ht.slug}", ing_count, effective_cap, ht))
                 else:
-                    bucket_Spec = BUCKET_TARGETS.get(dt, BUCKET_TARGETS['SODA'])
                     cat = tp_clean.title()
+                    bucket_Spec = get_category_bucket_targets(dt, cat, mode, in_stock_all)
                     for ing_count, cap in bucket_Spec.items():
                         effective_cap = min(cap, max_per_bucket) if max_per_bucket else cap
                         work_buckets.append((dt, mode, cat, ing_count, effective_cap, None))
             else:
                 categories = get_available_categories_for_lab(dt, mode)
-                bucket_Spec = BUCKET_TARGETS.get(dt, BUCKET_TARGETS['SODA'])
                 for cat in categories:
+                    bucket_Spec = get_category_bucket_targets(dt, cat, mode, in_stock_all)
                     for ing_count, cap in bucket_Spec.items():
                         effective_cap = min(cap, max_per_bucket) if max_per_bucket else cap
                         work_buckets.append((dt, mode, cat, ing_count, effective_cap, None))
@@ -665,9 +784,12 @@ def replenish_quick_drink_cache(
             continue
 
         existing_signatures = collect_existing_signatures(dt)
+        cat_candidates = [] if holiday_obj else get_category_lead_candidates(dt, cat, pool)
+        attempt_counts: Dict[str, int] = {}
+        max_failures = max(2, min(4, len(cat_candidates))) if cat_candidates else 2
         consecutive_failures = 0
 
-        while needed > 0 and consecutive_failures < 2:
+        while needed > 0 and consecutive_failures < max_failures:
             # Estimate ETA based on running average duration
             if durations:
                 avg_duration = sum(durations) / len(durations)
@@ -695,6 +817,12 @@ def replenish_quick_drink_cache(
                 }
             )
 
+            target_lead = pick_least_used_lead(cat_candidates, existing_signatures, attempt_counts) if cat_candidates else None
+            if target_lead:
+                lead_key = target_lead.strip().lower()
+                attempt_counts[lead_key] = attempt_counts.get(lead_key, 0) + 1
+            scoped_exclusions = scope_excluded_signatures(existing_signatures, target_lead, cat_candidates, limit=30)
+
             step_t0 = time.time()
             raw_recipe = AIAssistant.generate_single_quick_drink(
                 inventory=inv_context,
@@ -702,8 +830,9 @@ def replenish_quick_drink_cache(
                 mode=mode,
                 profile=holiday_obj.name if holiday_obj else cat,
                 ingredient_count=ing_count,
-                excluded_signatures=sorted(existing_signatures),
+                excluded_signatures=scoped_exclusions,
                 holiday_directives=holiday_obj.flavor_directives if holiday_obj else None,
+                target_lead=target_lead,
             )
             step_duration = max(0.1, time.time() - step_t0)
             durations.append(step_duration)
@@ -747,7 +876,7 @@ def replenish_quick_drink_cache(
             recipes_remaining = max(0, recipes_remaining - 1)
             consecutive_failures = 0
 
-        if consecutive_failures >= 2:
+        if consecutive_failures >= max_failures:
             saturated_buckets += 1
             recipes_remaining = max(0, recipes_remaining - needed)
 

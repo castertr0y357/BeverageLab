@@ -1,6 +1,17 @@
 # Project Status - BeverageLab
 
 ## 📋 Todo List
+- [x] Implemented Flavor Lead Rotation, Scoped Exclusions & Dynamic Category Cap Scaling for Quick Drink Pre-Generation:
+  - **Least-Used Flavor Lead Rotation (`quick_cache_service.py` & `generation.py`)**:
+    - Added `get_category_lead_candidates()` and `pick_least_used_lead()` to select the in-stock flavor in a category with the fewest existing primary-lead signatures (and fewest bucket attempts), passing `target_lead` explicitly to `AIAssistant.generate_single_quick_drink()`.
+  - **Scoped Exclusion Lists (`scope_excluded_signatures()`)**:
+    - Filtered `excluded_signatures` to prioritize formulas matching the active `target_lead` and category instead of an arbitrary alphabetical slice across the entire lab.
+    - Increased per-bucket failure tolerance (`max_failures = max(2, min(4, len(cat_candidates)))`) so rotating to another flavor recovers from a saturated lead.
+  - **Dynamic Cap Scaling (`get_category_bucket_targets()`)**:
+    - Automatically scales bucket targets proportionally to at least `3 × len(cat_candidates)` when a category has many flavors, while preserving the 26/21 baseline for standard categories.
+  - **Testing & Verification**:
+    - Added 3 unit tests in `test_quick_drink_cache.py` (`test_pick_least_used_lead_rotates_underrepresented_flavors`, `test_scope_excluded_signatures_prioritizes_lead_and_category`, `test_get_category_bucket_targets_scales_for_large_categories`).
+    - Rebuilt containers and verified all 161 automated tests pass with zero failures.
 - [x] Preserve Active Filters & Scroll Position When Saving Ingredient Edits:
   - **Frontend (`ingredient_list.js`)**:
     - Appended `window.location.search` to `#editIngredientForm` action so active URL filter query parameters are preserved on POST.

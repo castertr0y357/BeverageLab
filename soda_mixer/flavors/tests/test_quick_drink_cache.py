@@ -622,3 +622,49 @@ class QuickDrinkCacheAndUniquenessTests(TestCase):
 
         # 3 oldest pruned, 1 remains
         self.assertEqual(CachedQuickDrink.objects.filter(profile='berry').count(), 1)
+
+
+    def test_pick_least_used_lead_rotates_underrepresented_flavors(self) -> None:
+        """pick_least_used_lead selects flavors with fewest existing primary-lead signatures."""
+        from soda_mixer.flavors.quick_cache_service import pick_least_used_lead
+
+        b = Ingredient.objects.create(name="Blackberry", category="berry", is_in_inventory=True)
+        r = Ingredient.objects.create(name="Raspberry", category="berry", is_in_inventory=True)
+        e = Ingredient.objects.create(name="Elderberry", category="berry", is_in_inventory=True)
+
+        existing = {
+            "blackberry::lemon|lime",
+            "blackberry::vanilla",
+            "raspberry::mint",
+        }
+        chosen = pick_least_used_lead([b, r, e], existing, {})
+        self.assertEqual(chosen, "Elderberry")
+
+    def test_scope_excluded_signatures_prioritizes_lead_and_category(self) -> None:
+        """scope_excluded_signatures prioritizes signatures for the active lead/category over unrelated ones."""
+        from soda_mixer.flavors.quick_cache_service import scope_excluded_signatures
+
+        e = Ingredient.objects.create(name="Elderberry", category="berry", is_in_inventory=True)
+        # Create 35 unrelated signatures that would normally push 'elderberry::...' out of [-30:]
+        sigs = {f"zz_unrelated_{i}::lime" for i in range(35)}
+        sigs.add("elderberry::lemon")
+
+        scoped = scope_excluded_signatures(sigs, "Elderberry", [e], limit=30)
+        self.assertIn("elderberry::lemon", scoped)
+        self.assertEqual(len(scoped), 30)
+
+    def test_get_category_bucket_targets_scales_for_large_categories(self) -> None:
+        """Large categories scale past the 26-recipe baseline to at least 3x flavor count."""
+        from soda_mixer.flavors.quick_cache_service import get_category_bucket_targets
+
+        large_ings = [
+            Ingredient.objects.create(
+                name=f"Citrus Flavor {i}",
+                category="citrus",
+                compatible_systems="SODA",
+                is_in_inventory=True,
+            )
+            for i in range(12)
+        ]
+        targets = get_category_bucket_targets("SODA", "citrus", "experimental", large_ings)
+        self.assertEqual(sum(targets.values()), 36)

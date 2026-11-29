@@ -638,6 +638,7 @@ Rules:
         ingredient_count: int = 3,
         excluded_signatures: Optional[List[str]] = None,
         holiday_directives: Optional[str] = None,
+        target_lead: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Generate a single Quick Drink recipe for a specific bucket (1-at-a-time for small local models),
         including full pre-generated mixologist_notes and profile_description.
@@ -679,16 +680,25 @@ Rules:
                 + "\n"
             )
 
+        lead_directive = ""
+        if target_lead:
+            lead_directive = (
+                f'\nREQUIRED PRIMARY FLAVOR LEAD:\n'
+                f'You MUST use "{target_lead}" as the primary flavor lead (assign it the largest \'parts\' value among flavor modifiers).\n'
+            )
+
         if is_holiday:
             task_line = (
                 f'Task: Act as a master mixologist. Create 1 distinct, festive {drink_type} recipe '
                 f'celebrating the "{profile}" holiday/seasonal theme using ONLY the ingredients in the Inventory Registry.\n\n'
                 f'SEASONAL & HOLIDAY THEME DIRECTIVES:\n{holiday_directives}\n'
+                f'{lead_directive}'
             )
         else:
             task_line = (
                 f'Task: Act as a master mixologist. Create 1 distinct, creative {drink_type} recipe '
-                f'featuring the "{profile}" flavor category using ONLY the ingredients in the Inventory Registry.'
+                f'featuring the "{profile}" flavor category using ONLY the ingredients in the Inventory Registry.\n'
+                f'{lead_directive}'
             )
 
         prompt = f"""[SINGLE QUICK DRINK CACHE REQUEST] — RAW JSON DATA ONLY. [NO PREAMBLE]. [SEED: {seed}]
