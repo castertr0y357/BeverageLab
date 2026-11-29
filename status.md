@@ -1,6 +1,16 @@
 # Project Status - BeverageLab
 
 ## 📋 Todo List
+- [x] Enforced `compatible_systems` Filtering in Experimental Mode Pre-Generation & Draw Engine:
+  - **Root Cause**:
+    - `quick_cache_service.py` bypassed `compatible_systems` filtering when `mode == 'experimental'` (`get_available_categories_for_lab`, `get_category_bucket_targets`, and `replenish_quick_drink_cache` passing `drink_type=None` to `AIAssistant.get_static_ingredients_context()`), allowing Cryo-only ingredients (e.g., Orange Juice) into Soda recipes.
+  - **Resolution (`quick_cache_service.py` & `views/ai/synthesis.py`)**:
+    - Enforced `compatible_systems__icontains=dt` in `get_available_categories_for_lab()`, `get_category_bucket_targets()`, and `replenish_quick_drink_cache()` for both `standard` and `experimental` modes.
+    - Added automatic pruning of existing `CachedQuickDrink` rows containing out-of-system ingredients at the start of `replenish_quick_drink_cache()`, and filtered them out in `draw_quick_drinks()`.
+    - Filtered `in_stock_pool` by `compatible_systems__icontains=drink_type` in `ai_quick_recommendations_api`.
+  - **Testing & Verification**:
+    - Added unit test `test_experimental_mode_enforces_compatible_systems_and_prunes_out_of_system` in `test_quick_drink_cache.py`.
+    - Verified all 162 automated tests pass with zero failures.
 - [x] Implemented Flavor Lead Rotation, Scoped Exclusions & Dynamic Category Cap Scaling for Quick Drink Pre-Generation:
   - **Least-Used Flavor Lead Rotation (`quick_cache_service.py` & `generation.py`)**:
     - Added `get_category_lead_candidates()` and `pick_least_used_lead()` to select the in-stock flavor in a category with the fewest existing primary-lead signatures (and fewest bucket attempts), passing `target_lead` explicitly to `AIAssistant.generate_single_quick_drink()`.

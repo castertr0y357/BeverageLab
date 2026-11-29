@@ -63,11 +63,7 @@ def get_category_bucket_targets(
     base_map = dict(BUCKET_TARGETS.get(dt, BUCKET_TARGETS['SODA']))
     base_total = sum(base_map.values())
 
-    pool = (
-        [ing for ing in in_stock_all if dt in (ing.compatible_systems or '').upper()]
-        if mode.lower() == 'standard'
-        else in_stock_all
-    )
+    pool = [ing for ing in in_stock_all if dt in (ing.compatible_systems or '').upper()]
     cat_candidates = get_category_lead_candidates(dt, category, pool)
     target_total = max(base_total, len(cat_candidates) * 3)
     if target_total <= base_total:
@@ -513,9 +509,7 @@ def collect_existing_signatures(drink_type: str) -> Set[str]:
 def get_available_categories_for_lab(drink_type: str, mode: str = 'experimental') -> List[str]:
     """Return sorted active category names for a given lab and mode."""
     dt = normalize_drink_type(drink_type)
-    qs = Ingredient.objects.filter(is_in_inventory=True)
-    if mode.lower() == 'standard':
-        qs = qs.filter(compatible_systems__icontains=dt)
+    qs = Ingredient.objects.filter(is_in_inventory=True, compatible_systems__icontains=dt)
     excluded = {'Coffee', 'Dairy'}
     cats = sorted({
         ing.category.strip().title()
@@ -643,7 +637,21 @@ def replenish_quick_drink_cache(
 
     labs = [normalize_drink_type(target_lab)] if target_lab else ['SODA', 'COFFEE', 'SLUSHIE']
     in_stock_all = list(Ingredient.objects.filter(is_in_inventory=True))
-    in_stock_ids = {ing.id for ing in in_stock_all}
+    compatible_ids_by_dt: Dict[str, Set[int]] = {
+        dt_key: {ing.id for ing in in_stock_all if dt_key in (ing.compatible_systems or '').upper()}
+        for dt_key in ('SODA', 'COFFEE', 'SLUSHIE')
+    }
+
+    # Prune any cached drinks containing ingredients incompatible with their lab system
+    incompatible_cqd_ids: List[int] = []
+    for cqd in CachedQuickDrink.objects.filter(drink_type__in=labs).only('id', 'drink_type', 'ingredients_json'):
+        allowed_ids = compatible_ids_by_dt.get(normalize_drink_type(cqd.drink_type), set())
+        ings = cqd.ingredients_json or []
+        if any(int(i.get('id', 0)) not in allowed_ids for i in ings if i.get('id')):
+            incompatible_cqd_ids.append(cqd.id)
+    if incompatible_cqd_ids:
+        pruned_incompat, _ = CachedQuickDrink.objects.filter(id__in=incompatible_cqd_ids).delete()
+        logger.info(f"QuickCache - Info - Pruned {pruned_incompat} cached drink(s) containing out-of-system ingredients.")
 
     pruned_holidays = 0
     if not target_profile:
@@ -711,7 +719,7 @@ def replenish_quick_drink_cache(
     bucket_plan: List[Dict[str, Any]] = []
     total_recipes_needed = 0
     for dt, mode, cat, ing_count, target_cap, holiday_obj in work_buckets:
-        current_valid = count_in_stock_cached_drinks(dt, mode, cat, ing_count, in_stock_ids)
+        current_valid = count_in_stock_cached_drinks(dt, mode, cat, ing_count, compatible_ids_by_dt.get(dt, set()))
         needed = max(0, target_cap - current_valid)
         total_recipes_needed += needed
         bucket_plan.append({
@@ -770,13 +778,9 @@ def replenish_quick_drink_cache(
             skipped_full_buckets += 1
             continue
 
-        # Prepare inventory context and candidate pool for this lab + mode
-        if mode == 'standard':
-            pool = [ing for ing in in_stock_all if dt in (ing.compatible_systems or '').upper()]
-            inv_context = AIAssistant.get_static_ingredients_context(drink_type=dt)
-        else:
-            pool = list(in_stock_all)
-            inv_context = AIAssistant.get_static_ingredients_context(drink_type=None)
+        # Always restrict candidate pool and AI context to ingredients compatible with this lab system
+        pool = [ing for ing in in_stock_all if dt in (ing.compatible_systems or '').upper()]
+        inv_context = AIAssistant.get_static_ingredients_context(drink_type=dt)
 
         if len(pool) < ing_count:
             saturated_buckets += 1
@@ -1046,7 +1050,11 @@ def draw_quick_drinks(
         raw_ings = cqd.ingredients_json or []
         if not raw_ings:
             continue
-        if not all(int(i.get('id', 0)) in in_stock_map for i in raw_ings if i.get('id')):
+        if not all(
+            int(i.get('id', 0)) in in_stock_map
+            and dt in (in_stock_map[int(i.get('id', 0))].compatible_systems or '').upper()
+            for i in raw_ings if i.get('id')
+        ):
             continue
 
         enriched_ings = []

@@ -5,6 +5,7 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 
+from soda_mixer.flavors.ai_service import AIAssistant
 from soda_mixer.flavors.models import (
     Ingredient, Recipe, RecipeIngredient, MixHistory, MixHistoryIngredient,
     CachedQuickDrink, QuickDrinkCacheConfiguration, HolidayTheme
@@ -668,3 +669,50 @@ class QuickDrinkCacheAndUniquenessTests(TestCase):
         ]
         targets = get_category_bucket_targets("SODA", "citrus", "experimental", large_ings)
         self.assertEqual(sum(targets.values()), 36)
+
+
+    def test_experimental_mode_enforces_compatible_systems_and_prunes_out_of_system(self) -> None:
+        """Experimental pre-generation & draw must strictly enforce compatible_systems per lab."""
+        from soda_mixer.flavors.quick_cache_service import get_available_categories_for_lab
+
+        oj_cryo = Ingredient.objects.create(
+            name="Orange Juice",
+            category="juice_cryo_only",
+            compatible_systems="SLUSHIE",
+            is_in_inventory=True,
+        )
+
+        # Cryo-only category must not appear as an available SODA category even in experimental mode
+        soda_cats = get_available_categories_for_lab("SODA", "experimental")
+        self.assertNotIn("Juice_Cryo_Only", soda_cats)
+
+        # An existing stale SODA cached drink using a Cryo-only ingredient must not be drawn for SODA
+        stale_cqd = CachedQuickDrink.objects.create(
+            drink_type="SODA",
+            mode="experimental",
+            profile="citrus",
+            ingredient_count=2,
+            name="Stale OJ Soda",
+            flavor_signature="orange juice::lime",
+            ingredients_json=[
+                {"id": oj_cryo.id, "name": oj_cryo.name},
+                {"id": self.lime.id, "name": self.lime.name},
+            ],
+        )
+
+        drawn = draw_quick_drinks(drink_type="SODA", profile="citrus", mode="experimental", count=5)
+        drawn_names = [item["name"] for item in drawn["items"]]
+        self.assertNotIn("Stale OJ Soda", drawn_names)
+
+        # Replenishment must prune the incompatible SODA cached drink and never pass Cryo-only OJ to SODA AI context
+        with patch.object(AIAssistant, "generate_single_quick_drink", return_value=None) as mock_gen:
+            replenish_quick_drink_cache(
+                target_lab="SODA",
+                target_profile="citrus",
+                target_mode="experimental",
+                max_per_bucket=1,
+            )
+            self.assertFalse(CachedQuickDrink.objects.filter(id=stale_cqd.id).exists())
+            self.assertTrue(mock_gen.called)
+            inv_passed = mock_gen.call_args.kwargs.get("inventory", "")
+            self.assertNotIn("Orange Juice", inv_passed)

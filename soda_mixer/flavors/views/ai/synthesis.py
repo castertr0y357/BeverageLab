@@ -502,7 +502,7 @@ def ai_quick_recommendations_api(request: HttpRequest) -> HttpResponse:
                     existing_recipes=existing_recipes_data
                 )
                 
-                in_stock_pool = list(Ingredient.objects.filter(is_in_inventory=True))
+                in_stock_pool = list(Ingredient.objects.filter(is_in_inventory=True, compatible_systems__icontains=drink_type))
                 for index, recipe in enumerate(stream):
                     recipe['index'] = index
                     for ing in recipe.get('ingredients', []):
