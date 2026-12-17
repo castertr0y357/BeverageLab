@@ -51,6 +51,12 @@
                     <li class="nav-item">
                         <button class="nav-link text-dim" onclick="handleLaboratoryLogout()">Logout</button>
                     </li>
+                    {% else %}
+                    <li class="nav-item ms-lg-2">
+                        <a class="btn btn-outline-primary btn-sm px-3" href="{% url 'login' %}" title="Staff Login">
+                            <i class="bi bi-box-arrow-in-right me-1"></i> Login
+                        </a>
+                    </li>
                     {% endif %}
                 </ul>
             </div>

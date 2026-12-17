@@ -29,7 +29,8 @@ from .settings import (
     download_backup_file, restore_backup_record_api, delete_backup_record_api,
     metrics_view, debug_logging_toggle_api,
     save_quick_cache_config_api, run_quick_cache_now_api,
-    save_holiday_theme_api, toggle_holiday_theme_api, delete_holiday_theme_api
+    save_holiday_theme_api, toggle_holiday_theme_api, delete_holiday_theme_api,
+    save_auth_config_api
 )
 from .coffee_chemistry import coffee_chemistry_api
 from .soda_chemistry import soda_chemistry_api
@@ -59,5 +60,6 @@ __all__ = [
     'metrics_view', 'debug_logging_toggle_api',
     'save_quick_cache_config_api', 'run_quick_cache_now_api',
     'save_holiday_theme_api', 'toggle_holiday_theme_api', 'delete_holiday_theme_api',
+    'save_auth_config_api',
     'task_status_api'
 ]

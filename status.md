@@ -1,6 +1,11 @@
 # Project Status - BeverageLab
 
 ## 📋 Todo List
+- [x] Implemented Network-Based Authentication Bypass & Trusted Proxy Support:
+  - **Configuration (`models/config.py`, migration `0040`)**: Added `auth_bypass_mode` (`ALWAYS`, `LOCAL`, `SUBNETS`), `auth_bypass_subnets`, and `auth_trusted_proxies` to `SystemConfiguration`.
+  - **Network Evaluation (`network_auth.py` & `middleware.py`)**: Added CIDR/IP parsing, `X-Forwarded-For` right-to-left resolution gated by `auth_trusted_proxies`, and RFC 1918/loopback/link-local detection. Updated `LaboratoryAccessMiddleware` to bypass login redirection for matching clients while keeping them as `AnonymousUser` so staff-only routes remain protected.
+  - **Settings UI & Navbar (`views/settings.py`, `urls.py`, `settings.html`, `base.html`)**: Added an **Authentication** tab in Settings with live Connection Diagnostics (Detected Client IP, `REMOTE_ADDR`, `X-Forwarded-For`, bypass status), mode selector, dynamic CIDR inputs, and `POST /settings/auth/config/` validation API; added a `Login` button to the navbar for unauthenticated bypassed clients.
+  - **Testing**: Added 11 unit and integration tests in `soda_mixer/flavors/tests/test_network_auth.py` (all 11 passing under SQLite `:memory:`).
 - [x] Enforced `compatible_systems` Filtering in Experimental Mode Pre-Generation & Draw Engine:
   - **Root Cause**:
     - `quick_cache_service.py` bypassed `compatible_systems` filtering when `mode == 'experimental'` (`get_available_categories_for_lab`, `get_category_bucket_targets`, and `replenish_quick_drink_cache` passing `drink_type=None` to `AIAssistant.get_static_ingredients_context()`), allowing Cryo-only ingredients (e.g., Orange Juice) into Soda recipes.

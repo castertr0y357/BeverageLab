@@ -24,6 +24,7 @@ from ..models import (
     SystemConfiguration, LLMProvider, BackupConfiguration, BackupRecord,
     QuickDrinkCacheConfiguration, CachedQuickDrink, HolidayTheme, Recipe
 )
+from ..network_auth import get_client_ip, is_auth_bypassed, parse_networks
 from ..tasks_registry import submit_task
 
 logger = logging.getLogger(__name__)
@@ -59,12 +60,23 @@ def settings_view(request: HttpRequest) -> HttpResponse:
         ht.total_target_pool = ht.target_pool_size * 3
         ht.saved_recipe_count = Recipe.objects.filter(holiday_theme=ht).count()
         ht.is_active_now = ht.is_currently_active()
+    trusted_proxies, _ = parse_networks(config.auth_trusted_proxies or '')
+    detected_client_ip = get_client_ip(request, trusted_proxies) or ''
+    remote_addr = (request.META.get('REMOTE_ADDR') or '').strip()
+    x_forwarded_for = (request.META.get('HTTP_X_FORWARDED_FOR') or '').strip()
+    current_request_would_bypass = is_auth_bypassed(request, config)
+
     return render(request, 'flavors/settings.html', {
         'config': config,
         'backup_config': backup_config,
         'quick_cache_config': quick_cache_config,
         'cached_drinks_count': cached_drinks_count,
         'quick_cache_mode_choices': QuickDrinkCacheConfiguration.MODE_CHOICES,
+        'auth_bypass_choices': SystemConfiguration.AUTH_BYPASS_CHOICES,
+        'detected_client_ip': detected_client_ip,
+        'remote_addr': remote_addr,
+        'x_forwarded_for': x_forwarded_for,
+        'current_request_would_bypass': current_request_would_bypass,
         'holiday_themes': holiday_themes,
         'backup_records': backup_records,
         'storage_choices': BackupConfiguration.STORAGE_CHOICES,
@@ -762,5 +774,57 @@ def delete_holiday_theme_api(request: HttpRequest, uuid: Any) -> JsonResponse:
     except Exception as e:
         logger.error(f"HolidayConfig - Error - Failed to delete holiday {uuid}: {e}")
         return JsonResponse({'error': str(e)}, status=500)
+
+
+@user_passes_test(lambda u: u.is_staff)
+@require_http_methods(["POST"])
+def save_auth_config_api(request: HttpRequest) -> JsonResponse:
+    """Save network-based authentication bypass settings on SystemConfiguration."""
+    try:
+        data = json.loads(request.body) if request.body else {}
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+
+    mode = str(data.get('auth_bypass_mode', 'ALWAYS')).strip()
+    valid_modes = {choice[0] for choice in SystemConfiguration.AUTH_BYPASS_CHOICES}
+    if mode not in valid_modes:
+        return JsonResponse({'error': f"Invalid authentication bypass mode: '{mode}'."}, status=400)
+
+    raw_subnets = str(data.get('auth_bypass_subnets', '') or '')
+    raw_proxies = str(data.get('auth_trusted_proxies', '') or '')
+
+    _, invalid_subnets = parse_networks(raw_subnets)
+    if invalid_subnets:
+        return JsonResponse({
+            'error': f"Invalid subnet/IP entries: {', '.join(invalid_subnets)}"
+        }, status=400)
+
+    trusted_proxies, invalid_proxies = parse_networks(raw_proxies)
+    if invalid_proxies:
+        return JsonResponse({
+            'error': f"Invalid trusted proxy entries: {', '.join(invalid_proxies)}"
+        }, status=400)
+
+    config = SystemConfiguration.get_config()
+    config.auth_bypass_mode = mode
+    config.auth_bypass_subnets = raw_subnets.strip()
+    config.auth_trusted_proxies = raw_proxies.strip()
+    config.save()
+
+    detected_client_ip = get_client_ip(request, trusted_proxies) or ''
+    would_bypass = is_auth_bypassed(request, config)
+    logger.info(
+        f"[NetworkAuth] - [Info] - [Updated auth bypass mode={mode}, "
+        f"subnets={len(parse_networks(raw_subnets)[0])}, trusted_proxies={len(trusted_proxies)}]"
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'message': 'Authentication network settings saved.',
+        'auth_bypass_mode': config.auth_bypass_mode,
+        'detected_client_ip': detected_client_ip,
+        'current_request_would_bypass': would_bypass,
+    })
+
 
 

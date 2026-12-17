@@ -49,12 +49,34 @@ class LLMProvider(models.Model):
 
 class SystemConfiguration(models.Model):
     """Singleton model for laboratory-wide settings and API credentials."""
+    AUTH_BYPASS_CHOICES = [
+        ('ALWAYS', 'Always Require Authentication'),
+        ('LOCAL', 'Disable for Local Addresses'),
+        ('SUBNETS', 'Disable for Custom Subnets / IPs'),
+    ]
+
     default_llm_provider = models.ForeignKey(
         LLMProvider,
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
         related_name='default_for_config'
+    )
+    auth_bypass_mode = models.CharField(
+        max_length=16,
+        choices=AUTH_BYPASS_CHOICES,
+        default='ALWAYS',
+        help_text="Control whether local or custom network clients can access the laboratory without logging in."
+    )
+    auth_bypass_subnets = models.TextField(
+        blank=True,
+        default='',
+        help_text="Comma- or newline-separated IP addresses or CIDR subnets (e.g., 192.168.1.0/24, 10.0.0.50/32)."
+    )
+    auth_trusted_proxies = models.TextField(
+        blank=True,
+        default='',
+        help_text="Comma- or newline-separated reverse proxy IPs or CIDR subnets whose X-Forwarded-For header is trusted (e.g., 10.0.0.0/8, 172.16.0.0/12, 127.0.0.1/32)."
     )
     
     def save(self, *args, **kwargs):

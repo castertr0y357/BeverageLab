@@ -29,6 +29,9 @@
             <button class="nav-link text-start py-3 fw-bold" id="v-pills-cache-tab" data-bs-toggle="pill" data-bs-target="#v-pills-cache" type="button" role="tab" aria-selected="false">
                 <i class="bi bi-lightning-charge me-2"></i> Quick Drinks Cache
             </button>
+            <button class="nav-link text-start py-3 fw-bold" id="v-pills-auth-tab" data-bs-toggle="pill" data-bs-target="#v-pills-auth" type="button" role="tab" aria-selected="false">
+                <i class="bi bi-shield-lock me-2"></i> Authentication
+            </button>
         </div>
     </div>
 
@@ -697,6 +700,92 @@
                             </tbody>
                         </table>
                     </div>
+                </div>
+            </div>
+
+            <!-- Authentication & Network Bypass Pane -->
+            <div class="tab-pane fade" id="v-pills-auth" role="tabpanel">
+                <div class="glass-surface p-4 mb-4 border-white border-opacity-10">
+                    <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom border-white border-opacity-5">
+                        <div class="d-flex align-items-center gap-2">
+                            <i class="bi bi-router text-lab-accent fs-4"></i>
+                            <h5 class="mb-0 text-white">CONNECTION DIAGNOSTICS</h5>
+                        </div>
+                        <span id="authBypassStatusBadge" class="badge {% if current_request_would_bypass %}bg-success{% else %}bg-secondary{% endif %}">
+                            {% if current_request_would_bypass %}Bypass Active for This Client{% else %}Auth Required for This Client{% endif %}
+                        </span>
+                    </div>
+                    <p class="text-dim small mb-3">
+                        Live view of how the server sees your current connection. Use this to verify reverse proxy headers before enabling local or subnet bypass.
+                    </p>
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <div class="p-3 rounded bg-dark bg-opacity-50 border border-white border-opacity-10">
+                                <div class="text-dim small text-uppercase mb-1" style="font-size: 0.7rem;">Detected Client IP</div>
+                                <div id="diagDetectedIp" class="text-white font-monospace fw-bold">{{ detected_client_ip|default:"Unknown" }}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 rounded bg-dark bg-opacity-50 border border-white border-opacity-10">
+                                <div class="text-dim small text-uppercase mb-1" style="font-size: 0.7rem;">REMOTE_ADDR</div>
+                                <div class="text-white font-monospace">{{ remote_addr|default:"N/A" }}</div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="p-3 rounded bg-dark bg-opacity-50 border border-white border-opacity-10">
+                                <div class="text-dim small text-uppercase mb-1" style="font-size: 0.7rem;">X-Forwarded-For</div>
+                                <div class="text-white font-monospace text-truncate" title="{{ x_forwarded_for }}">{{ x_forwarded_for|default:"None" }}</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="glass-surface p-4 border-white border-opacity-10">
+                    <div class="d-flex align-items-center gap-2 mb-3 pb-2 border-bottom border-white border-opacity-5">
+                        <i class="bi bi-shield-lock text-lab-accent fs-4"></i>
+                        <div>
+                            <h5 class="mb-0 text-white">NETWORK-BASED AUTHENTICATION</h5>
+                            <small class="text-dim">Allow trusted local or subnet clients (e.g., wall-mounted tablets) to use the lab without signing in. Settings and ingredient editing still require a staff login.</small>
+                        </div>
+                    </div>
+
+                    <div id="authConfigAlert" class="alert d-none mb-3" role="alert"></div>
+
+                    <form id="authConfigForm" onsubmit="saveAuthConfig(event)">
+                        <div class="mb-4">
+                            <label for="authBypassMode" class="form-label text-white fw-bold small">Authentication Requirement</label>
+                            <select id="authBypassMode" class="form-select bg-dark border-white border-opacity-10 text-white" onchange="toggleAuthBypassFields()">
+                                {% for value, label in auth_bypass_choices %}
+                                <option value="{{ value }}" {% if config.auth_bypass_mode == value %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                            <div class="form-text text-dim">
+                                <strong>Always Require Authentication:</strong> Every client must log in.<br>
+                                <strong>Disable for Local Addresses:</strong> Private LAN (RFC 1918), loopback, and link-local addresses bypass login.<br>
+                                <strong>Disable for Custom Subnets / IPs:</strong> Only addresses matching the CIDR list below bypass login.
+                            </div>
+                        </div>
+
+                        <div id="authSubnetsGroup" class="mb-4" {% if config.auth_bypass_mode != 'SUBNETS' %}style="display: none;"{% endif %}>
+                            <label for="authBypassSubnets" class="form-label text-white fw-bold small">Allowed Subnets / IPs (CIDR)</label>
+                            <textarea id="authBypassSubnets" rows="3" class="form-control bg-dark border-white border-opacity-10 text-white font-monospace" placeholder="192.168.1.0/24&#10;10.0.0.50/32">{{ config.auth_bypass_subnets }}</textarea>
+                            <div class="form-text text-dim">Comma- or newline-separated IPv4/IPv6 addresses or CIDR ranges.</div>
+                        </div>
+
+                        <div class="mb-4">
+                            <label for="authTrustedProxies" class="form-label text-white fw-bold small">Trusted Reverse Proxies (CIDR)</label>
+                            <textarea id="authTrustedProxies" rows="3" class="form-control bg-dark border-white border-opacity-10 text-white font-monospace" placeholder="10.0.0.0/8&#10;172.16.0.0/12&#10;127.0.0.1/32">{{ config.auth_trusted_proxies }}</textarea>
+                            <div class="form-text text-dim">
+                                Only requests arriving from these proxy IPs/subnets will have their <code>X-Forwarded-For</code> header trusted. Leave empty for direct LAN access without a reverse proxy.
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-end">
+                            <button type="submit" id="btnSaveAuthConfig" class="btn btn-primary text-dark fw-bold px-4">
+                                <i class="bi bi-check-lg me-1"></i> Save Authentication Settings
+                            </button>
+                        </div>
+                    </form>
                 </div>
             </div>
             
@@ -1770,6 +1859,74 @@ function deleteHolidayTheme(uuid, name) {
     })
     .catch(() => alert('Communication error deleting holiday theme.'));
 }
+
+function toggleAuthBypassFields() {
+    const modeSelect = document.getElementById('authBypassMode');
+    const subnetsGroup = document.getElementById('authSubnetsGroup');
+    if (!modeSelect || !subnetsGroup) return;
+    subnetsGroup.style.display = modeSelect.value === 'SUBNETS' ? 'block' : 'none';
+}
+
+function saveAuthConfig(event) {
+    event.preventDefault();
+    const btn = document.getElementById('btnSaveAuthConfig');
+    const alertBox = document.getElementById('authConfigAlert');
+    const origHtml = btn.innerHTML;
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Saving...';
+    alertBox.className = 'alert d-none mb-3';
+
+    const payload = {
+        auth_bypass_mode: document.getElementById('authBypassMode').value,
+        auth_bypass_subnets: document.getElementById('authBypassSubnets').value,
+        auth_trusted_proxies: document.getElementById('authTrustedProxies').value
+    };
+
+    fetch('{% url "save_auth_config_api" %}', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': '{{ csrf_token }}'
+        },
+        body: JSON.stringify(payload)
+    })
+    .then(async response => {
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || 'Failed to save authentication settings.');
+        }
+        return data;
+    })
+    .then(data => {
+        alertBox.className = 'alert alert-success mb-3';
+        alertBox.textContent = data.message || 'Authentication settings saved.';
+        const diagIp = document.getElementById('diagDetectedIp');
+        if (diagIp && data.detected_client_ip) {
+            diagIp.textContent = data.detected_client_ip;
+        }
+        const badge = document.getElementById('authBypassStatusBadge');
+        if (badge) {
+            if (data.current_request_would_bypass) {
+                badge.className = 'badge bg-success';
+                badge.textContent = 'Bypass Active for This Client';
+            } else {
+                badge.className = 'badge bg-secondary';
+                badge.textContent = 'Auth Required for This Client';
+            }
+        }
+    })
+    .catch(err => {
+        alertBox.className = 'alert alert-danger mb-3';
+        alertBox.textContent = err.message || 'Communication error saving authentication settings.';
+    })
+    .finally(() => {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+    });
+}
+
+document.addEventListener('DOMContentLoaded', toggleAuthBypassFields);
 </script>
 {% endblock %}
 

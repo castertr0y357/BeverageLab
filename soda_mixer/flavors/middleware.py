@@ -3,6 +3,8 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.http import HttpRequest, HttpResponse
 
+from .network_auth import is_auth_bypassed
+
 class LaboratoryAccessMiddleware:
     """
     Middleware to ensure the entire laboratory is restricted to authorized personnel.
@@ -33,7 +35,7 @@ class LaboratoryAccessMiddleware:
             path = request.path
             is_whitelisted = any(path.startswith(w) for w in self.whitelist)
             
-            if not is_whitelisted:
+            if not is_whitelisted and not is_auth_bypassed(request):
                 return redirect('login')
 
         response = self.get_response(request)
