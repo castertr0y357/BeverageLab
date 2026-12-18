@@ -1,6 +1,7 @@
 """Settings and data management views."""
 
 import gzip
+import ipaddress
 import json
 import logging
 import os
@@ -28,6 +29,53 @@ from ..network_auth import get_client_ip, is_auth_bypassed, parse_networks
 from ..tasks_registry import submit_task
 
 logger = logging.getLogger(__name__)
+
+
+def _suggest_proxy_cidr(remote_addr: str) -> str:
+    """Return a sensible CIDR suggestion for trusting the current REMOTE_ADDR proxy."""
+    cleaned = (remote_addr or '').strip()
+    if not cleaned:
+        return ''
+    try:
+        ip_obj = ipaddress.ip_address(cleaned)
+    except ValueError:
+        return ''
+
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+
+    if ip_obj.version == 4:
+        for cidr in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.1/32'):
+            if ip_obj in ipaddress.ip_network(cidr):
+                return cidr
+        return f"{ip_obj}/32"
+
+    if ip_obj.is_loopback:
+        return '::1/128'
+    return f"{ip_obj}/128"
+
+
+def _build_auth_diagnostics(request: HttpRequest, config: SystemConfiguration) -> Dict[str, Any]:
+    """Compute live network diagnostics and X-Forwarded-For trust status for a request."""
+    trusted_proxies, _ = parse_networks(config.auth_trusted_proxies or '')
+    detected_client_ip = get_client_ip(request, trusted_proxies) or ''
+    remote_addr = (request.META.get('REMOTE_ADDR') or '').strip()
+    x_forwarded_for = (request.META.get('HTTP_X_FORWARDED_FOR') or '').strip()
+    first_xff = x_forwarded_for.split(',')[0].strip() if x_forwarded_for else ''
+    xff_ignored = bool(
+        first_xff
+        and remote_addr
+        and detected_client_ip == remote_addr
+        and first_xff != remote_addr
+    )
+    return {
+        'detected_client_ip': detected_client_ip,
+        'remote_addr': remote_addr,
+        'x_forwarded_for': x_forwarded_for,
+        'current_request_would_bypass': is_auth_bypassed(request, config),
+        'xff_ignored': xff_ignored,
+        'suggested_proxy_cidr': _suggest_proxy_cidr(remote_addr),
+    }
 
 
 def _get_db_env_and_params() -> Tuple[Dict[str, str], str, str, str, str]:
@@ -60,11 +108,7 @@ def settings_view(request: HttpRequest) -> HttpResponse:
         ht.total_target_pool = ht.target_pool_size * 3
         ht.saved_recipe_count = Recipe.objects.filter(holiday_theme=ht).count()
         ht.is_active_now = ht.is_currently_active()
-    trusted_proxies, _ = parse_networks(config.auth_trusted_proxies or '')
-    detected_client_ip = get_client_ip(request, trusted_proxies) or ''
-    remote_addr = (request.META.get('REMOTE_ADDR') or '').strip()
-    x_forwarded_for = (request.META.get('HTTP_X_FORWARDED_FOR') or '').strip()
-    current_request_would_bypass = is_auth_bypassed(request, config)
+    auth_diag = _build_auth_diagnostics(request, config)
 
     return render(request, 'flavors/settings.html', {
         'config': config,
@@ -73,10 +117,7 @@ def settings_view(request: HttpRequest) -> HttpResponse:
         'cached_drinks_count': cached_drinks_count,
         'quick_cache_mode_choices': QuickDrinkCacheConfiguration.MODE_CHOICES,
         'auth_bypass_choices': SystemConfiguration.AUTH_BYPASS_CHOICES,
-        'detected_client_ip': detected_client_ip,
-        'remote_addr': remote_addr,
-        'x_forwarded_for': x_forwarded_for,
-        'current_request_would_bypass': current_request_would_bypass,
+        **auth_diag,
         'holiday_themes': holiday_themes,
         'backup_records': backup_records,
         'storage_choices': BackupConfiguration.STORAGE_CHOICES,
@@ -811,8 +852,7 @@ def save_auth_config_api(request: HttpRequest) -> JsonResponse:
     config.auth_trusted_proxies = raw_proxies.strip()
     config.save()
 
-    detected_client_ip = get_client_ip(request, trusted_proxies) or ''
-    would_bypass = is_auth_bypassed(request, config)
+    auth_diag = _build_auth_diagnostics(request, config)
     logger.info(
         f"[NetworkAuth] - [Info] - [Updated auth bypass mode={mode}, "
         f"subnets={len(parse_networks(raw_subnets)[0])}, trusted_proxies={len(trusted_proxies)}]"
@@ -822,8 +862,10 @@ def save_auth_config_api(request: HttpRequest) -> JsonResponse:
         'status': 'success',
         'message': 'Authentication network settings saved.',
         'auth_bypass_mode': config.auth_bypass_mode,
-        'detected_client_ip': detected_client_ip,
-        'current_request_would_bypass': would_bypass,
+        'detected_client_ip': auth_diag['detected_client_ip'],
+        'current_request_would_bypass': auth_diag['current_request_would_bypass'],
+        'xff_ignored': auth_diag['xff_ignored'],
+        'suggested_proxy_cidr': auth_diag['suggested_proxy_cidr'],
     })
 
 

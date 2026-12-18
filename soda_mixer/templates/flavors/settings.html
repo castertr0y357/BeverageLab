@@ -738,6 +738,21 @@
                             </div>
                         </div>
                     </div>
+
+                    <div id="authXffWarning" class="alert alert-warning mt-3 mb-0 {% if not xff_ignored %}d-none{% endif %}" role="alert">
+                        <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
+                            <div class="small">
+                                <strong><i class="bi bi-exclamation-triangle-fill me-1"></i> Reverse Proxy Header Ignored:</strong>
+                                <code>X-Forwarded-For</code> (<code>{{ x_forwarded_for }}</code>) is present, but <code>REMOTE_ADDR</code> (<code>{{ remote_addr }}</code>) is not in <strong>Trusted Reverse Proxies</strong>.
+                                All clients are currently evaluated using <code>{{ remote_addr }}</code>.
+                            </div>
+                            {% if suggested_proxy_cidr %}
+                            <button type="button" id="btnTrustSuggestedProxy" class="btn btn-warning btn-sm text-dark fw-bold text-nowrap" onclick="trustSuggestedProxy('{{ suggested_proxy_cidr|escapejs }}')">
+                                Trust <code>{{ suggested_proxy_cidr }}</code> &amp; Save
+                            </button>
+                            {% endif %}
+                        </div>
+                    </div>
                 </div>
 
                 <div class="glass-surface p-4 border-white border-opacity-10">
@@ -774,7 +789,7 @@
 
                         <div class="mb-4">
                             <label for="authTrustedProxies" class="form-label text-white fw-bold small">Trusted Reverse Proxies (CIDR)</label>
-                            <textarea id="authTrustedProxies" rows="3" class="form-control bg-dark border-white border-opacity-10 text-white font-monospace" placeholder="10.0.0.0/8&#10;172.16.0.0/12&#10;127.0.0.1/32">{{ config.auth_trusted_proxies }}</textarea>
+                            <textarea id="authTrustedProxies" rows="3" class="form-control bg-dark border-white border-opacity-10 text-white font-monospace" placeholder="e.g., 10.0.0.0/8 (currently empty — leave blank only if not behind a reverse proxy)">{{ config.auth_trusted_proxies }}</textarea>
                             <div class="form-text text-dim">
                                 Only requests arriving from these proxy IPs/subnets will have their <code>X-Forwarded-For</code> header trusted. Leave empty for direct LAN access without a reverse proxy.
                             </div>
@@ -1915,6 +1930,10 @@ function saveAuthConfig(event) {
                 badge.textContent = 'Auth Required for This Client';
             }
         }
+        const xffWarning = document.getElementById('authXffWarning');
+        if (xffWarning) {
+            xffWarning.classList.toggle('d-none', !data.xff_ignored);
+        }
     })
     .catch(err => {
         alertBox.className = 'alert alert-danger mb-3';
@@ -1924,6 +1943,21 @@ function saveAuthConfig(event) {
         btn.disabled = false;
         btn.innerHTML = origHtml;
     });
+}
+
+function trustSuggestedProxy(cidr) {
+    if (!cidr) return;
+    const textarea = document.getElementById('authTrustedProxies');
+    if (!textarea) return;
+    const existing = textarea.value.split(/[\r\n,]+/).map(s => s.trim()).filter(Boolean);
+    if (!existing.includes(cidr)) {
+        existing.push(cidr);
+        textarea.value = existing.join('\n');
+    }
+    const form = document.getElementById('authConfigForm');
+    if (form) {
+        saveAuthConfig(new Event('submit', { cancelable: true }));
+    }
 }
 
 document.addEventListener('DOMContentLoaded', toggleAuthBypassFields);

@@ -200,3 +200,41 @@ class NetworkAuthMiddlewareIntegrationTests(TestCase):
         self.assertEqual(self.config.auth_bypass_mode, "SUBNETS")
         self.assertEqual(self.config.auth_bypass_subnets, "192.168.1.0/24")
         self.assertEqual(self.config.auth_trusted_proxies, "10.0.0.0/8")
+
+    def test_save_auth_config_api_reports_xff_ignored_and_suggested_proxy_cidr(self) -> None:
+        self.client.force_login(self.staff_user)
+
+        resp_ignored = self.client.post(
+            reverse("save_auth_config_api"),
+            data=json.dumps({
+                "auth_bypass_mode": "LOCAL",
+                "auth_bypass_subnets": "",
+                "auth_trusted_proxies": "",
+            }),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.2.161",
+            HTTP_X_FORWARDED_FOR="174.238.101.121",
+        )
+        self.assertEqual(resp_ignored.status_code, 200)
+        payload_ignored = resp_ignored.json()
+        self.assertTrue(payload_ignored["xff_ignored"])
+        self.assertEqual(payload_ignored["suggested_proxy_cidr"], "10.0.0.0/8")
+        self.assertEqual(payload_ignored["detected_client_ip"], "10.0.2.161")
+        self.assertTrue(payload_ignored["current_request_would_bypass"])
+
+        resp_trusted = self.client.post(
+            reverse("save_auth_config_api"),
+            data=json.dumps({
+                "auth_bypass_mode": "LOCAL",
+                "auth_bypass_subnets": "",
+                "auth_trusted_proxies": "10.0.0.0/8",
+            }),
+            content_type="application/json",
+            REMOTE_ADDR="10.0.2.161",
+            HTTP_X_FORWARDED_FOR="174.238.101.121",
+        )
+        self.assertEqual(resp_trusted.status_code, 200)
+        payload_trusted = resp_trusted.json()
+        self.assertFalse(payload_trusted["xff_ignored"])
+        self.assertEqual(payload_trusted["detected_client_ip"], "174.238.101.121")
+        self.assertFalse(payload_trusted["current_request_would_bypass"])
